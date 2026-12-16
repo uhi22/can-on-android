@@ -1,32 +1,44 @@
 # can-on-android
 
-Liest im Browser eines Android-Handys die Softwareversion des Lademoduls (CCM) im Hyundai Ioniq 28 kWh aus. Ohne App und ohne PC.
+Talks to the Charge Control Module (CCM) of the Hyundai Ioniq 28 kWh from the browser of an Android phone. No app and no PC needed.
 
-**Seite öffnen: https://uhi22.github.io/can-on-android/**
+**Open the page: https://uhi22.github.io/can-on-android/**
 
-> **Experimentell:** Das ist ein Bastelprojekt ohne Gewähr. Nutzung auf eigene Gefahr.
+> **Experimental:** this is a hobby project without any warranty. Use it at your own risk.
 
-## Was die Seite macht
+## What it does
 
-- Sie liest Softwareversion (F195), Teilenummer (F187) und Hardwareversion (F193) per Diagnosedienst 0x22.
-- Sie zeigt an, ob der [Patch für einstellbaren DC-Ladestrom](https://github.com/uhi22/Ioniq28Investigations/tree/main/CCM_ChargeControlModule_PLC_CCS/patchingForFeatureAdjustableChargeCurrent) zur Version passt.
-- Sie liest nur und schreibt nichts ins Steuergerät. Die gelesenen Werte bleiben auf dem Handy.
+- **Read version:** reads software version (F195), part number (F187) and hardware version (F193), and tells whether the [patch for an adjustable DC charge current](https://github.com/uhi22/Ioniq28Investigations/tree/main/CCM_ChargeControlModule_PLC_CCS/patchingForFeatureAdjustableChargeCurrent) fits.
+- **Read flash:** saves code, data and shadow flash as a ZIP file, with the same files as `readout.py --folder`. For this, the CCM is switched into its bootloader and restarted at the end.
 
-## Was man braucht
+It never writes to the flash of the CCM. All data stays on the phone.
 
-- Android-Handy mit USB-OTG und Chrome (die Seite nutzt WebUSB)
-- FYSETC UCAN mit candleLight-Firmware (gs_usb)
-- USB-C-Datenkabel
-- Verbindung zur OBD-Buchse: CAN-H Pin 6, CAN-L Pin 14, Masse Pin 5
+## What you need
 
-## Benutzung
+- Android phone with USB OTG and Chrome (the page uses WebUSB)
+- FYSETC UCAN with candleLight firmware (gs_usb)
+- USB-C data cable
+- Connection to the OBD connector: CAN-H pin 6, CAN-L pin 14, ground pin 5
 
-1. UCAN mit der OBD-Buchse und dem Handy verbinden.
-2. Auto einschalten. Es muss stehen und darf nicht laden.
-3. „UCAN verbinden“ und dann „Version lesen“ tippen.
+## How to use it
 
-Wenn es nicht klappt, hilft das Protokoll unten auf der Seite.
+1. Connect the UCAN to the OBD connector and to the phone.
+2. Switch the car on. It must be parked and not charging.
+3. Tap "Connect UCAN", then "Read version" or "Read flash".
 
-## Fragen
+If something does not work, the log at the bottom of the page helps.
 
-Im [Thread im GoingElectric-Forum](https://www.goingelectric.de/forum/viewtopic.php?t=102193).
+Do not publish a flash read-out: it contains the manufacturer's firmware and data of your module.
+
+## Status
+
+- Read version: works in a car.
+- Read flash: tested with a simulated CCM only, not yet in a car.
+
+## Questions
+
+In the [thread in the GoingElectric forum](https://www.goingelectric.de/forum/viewtopic.php?t=102193) (German).
+
+## License
+
+GNU General Public License, version 3 or later, see [LICENSE](LICENSE). The protocol logic is ported from [Ioniq28Investigations](https://github.com/uhi22/Ioniq28Investigations).

@@ -1,10 +1,15 @@
 <!DOCTYPE html>
-<html lang="de">
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026  uhi22
+  Protocol logic ported from https://github.com/uhi22/Ioniq28Investigations (ping.py, readout.py, ccmcan.py)
+-->
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Ioniq 28 kWh: CCM-Version lesen</title>
+<title>Ioniq 28 kWh: CCM tool</title>
 <style>
 :root{
   --bg:#eef1f4; --card:#ffffff; --ink:#15202b; --muted:#55636f; --line:#d3dae0;
@@ -42,77 +47,118 @@ dt{color:var(--muted)} dd{margin:0;font-weight:600;text-align:right;overflow-wra
 ol,ul{margin:0;padding-left:1.3em} li+li{margin-top:6px}
 summary{font-weight:600;cursor:pointer;padding:4px 0}
 pre{font:13px/1.5 ui-monospace,"Roboto Mono",monospace;background:var(--bg);border-radius:8px;padding:12px;margin:12px 0;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}
+label.check{display:flex;gap:12px;align-items:flex-start;margin:14px 0;cursor:pointer}
+label.check input{width:24px;height:24px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+progress{width:100%;height:14px;accent-color:var(--accent);margin-top:14px}
+.figures{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;margin:4px 0 12px}
+.mono{font-family:ui-monospace,"Roboto Mono",monospace;font-size:.85em;font-weight:400}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-  <h1>CCM-Version lesen</h1>
-  <p class="muted">Hyundai Ioniq 28 kWh mit UCAN-Adapter. Diese Seite fragt nur ab und ändert nichts am Auto.</p>
-  <p class="status warn"><strong>Experimentell:</strong> Das ist ein Bastelprojekt ohne Gewähr. Nutzung auf eigene Gefahr.</p>
+  <h1>Ioniq 28 kWh CCM tool</h1>
+  <p class="muted">Reads the version and the flash memory of the Charge Control Module, using a UCAN adapter. It never writes to the module's flash.</p>
+  <p class="status warn"><strong>Experimental:</strong> this is a hobby project without any warranty. Use it at your own risk.</p>
 
   <section class="card">
-    <h2>Vorher</h2>
+    <h2>Before you start</h2>
     <ol>
-      <li>UCAN mit der OBD-Buchse verbinden: CAN-H an Pin 6, CAN-L an Pin 14, Masse an Pin 5.</li>
-      <li>Auto einschalten. Es darf nicht laden und muss stehen.</li>
-      <li>UCAN per USB-C ans Handy stecken.</li>
+      <li>Connect the UCAN to the OBD connector: CAN-H to pin 6, CAN-L to pin 14, ground to pin 5.</li>
+      <li>Switch the car on. It must be parked and not charging.</li>
+      <li>Plug the UCAN into the phone with a USB-C cable.</li>
     </ol>
   </section>
 
   <section class="card">
-    <button id="connect" class="primary" type="button">UCAN verbinden</button>
-    <button id="read" class="primary" type="button" disabled>Version lesen</button>
-    <p id="status" class="status" role="status" aria-live="polite">Noch nicht verbunden.</p>
+    <button id="connect" class="primary" type="button">Connect UCAN</button>
+    <button id="read" class="primary" type="button" disabled>Read version</button>
+    <p id="status" class="status" role="status" aria-live="polite">Not connected yet.</p>
   </section>
 
   <section id="result" class="card" hidden>
-    <h2>Softwareversion</h2>
+    <h2>Software version</h2>
     <div id="version" class="version"></div>
     <p id="verdict" class="status"></p>
     <dl>
-      <dt>Teilenummer</dt><dd id="part"></dd>
-      <dt>Hardwareversion</dt><dd id="hw"></dd>
+      <dt>Part number</dt><dd id="part"></dd>
+      <dt>Hardware version</dt><dd id="hw"></dd>
     </dl>
   </section>
 
-  <details class="card">
-    <summary>UCAN erscheint nicht in der Auswahl?</summary>
-    <ul style="margin-top:10px">
-      <li>Seite in Chrome öffnen, nicht im Browser einer anderen App.</li>
-      <li>In den Android-Einstellungen nach „OTG“ suchen und es einschalten, falls es den Punkt gibt.</li>
-      <li>Anderes USB-C-Kabel nehmen. Reine Ladekabel übertragen keine Daten.</li>
-      <li>Andere Apps schließen, die den UCAN benutzen.</li>
+  <section class="card">
+    <h2>Flash read-out</h2>
+    <p>Saves code, data and shadow flash as a backup. The code flash file is your way back to the original firmware.</p>
+    <ul>
+      <li>The module restarts into its bootloader, and back into normal operation at the end.</li>
+      <li>Expect 6 minutes or more. Keep this page open and the screen on.</li>
     </ul>
-    <p style="margin-top:14px"><button id="connectAny" class="plain" type="button">Alle USB-Geräte anzeigen</button></p>
+    <label class="check"><input type="checkbox" id="safe"><span>The car is parked, switched on and not charging.</span></label>
+    <button id="dump" class="primary" type="button" disabled>Read flash</button>
+    <div id="work" hidden>
+      <progress id="bar" max="1" value="0" aria-label="Read-out progress"></progress>
+      <div class="figures"><span id="pct">0 %</span><span id="eta"></span></div>
+      <button id="cancel" class="plain" type="button">Stop</button>
+    </div>
+    <p id="dstatus" class="status" role="status" aria-live="polite" hidden></p>
+    <div id="dresult" hidden>
+      <dl>
+        <dt>Checksum</dt><dd id="dcrc"></dd>
+        <dt>MAC</dt><dd id="dmac"></dd>
+        <dt>Production date</dt><dd id="dprod"></dd>
+      </dl>
+      <p id="dverdict" class="status"></p>
+      <p style="margin-top:14px"><button id="save" class="primary" type="button">Save ZIP file</button></p>
+      <p class="muted">Keep the file private: it contains the manufacturer's firmware and data of your module.</p>
+    </div>
+  </section>
+
+  <details class="card">
+    <summary>UCAN not in the list?</summary>
+    <ul style="margin-top:10px">
+      <li>Open this page in Chrome, not in the browser of another app.</li>
+      <li>Search the Android settings for "OTG" and switch it on, if your phone has that setting.</li>
+      <li>Try another USB-C cable. Charge-only cables carry no data.</li>
+      <li>Close other apps that use the UCAN.</li>
+    </ul>
+    <p style="margin-top:14px"><button id="connectAny" class="plain" type="button">Show all USB devices</button></p>
   </details>
 
   <details class="card">
-    <summary>Protokoll</summary>
+    <summary>Log</summary>
     <pre id="log"></pre>
-    <button id="copy" class="plain" type="button">Protokoll kopieren</button>
+    <button id="copy" class="plain" type="button">Copy log</button>
   </details>
+
+  <p class="muted" style="margin-top:20px"><a href="https://github.com/uhi22/can-on-android">Source code</a> (GPL v3), <a href="https://www.goingelectric.de/forum/viewtopic.php?t=102193">forum thread</a> (German)</p>
 </main>
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+const FORUM = "https://www.goingelectric.de/forum/viewtopic.php?t=102193";
 
-/* ---------- Anzeige ---------- */
+/* ---------- Display ---------- */
 const lines = [];
 function log(t) {
-  lines.push(new Date().toLocaleTimeString("de-DE") + "  " + t);
+  lines.push(new Date().toTimeString().slice(0, 8) + "  " + t);
   if (lines.length > 400) lines.shift();
   $("log").textContent = lines.join("\n");
 }
-function status(text, kind = "") {
-  $("status").textContent = text;
-  $("status").className = "status " + kind;
+function say(id, text, kind = "") {
+  $(id).textContent = text;
+  $(id).className = "status " + kind;
+  $(id).hidden = false;
   log("» " + text);
 }
+const status = (text, kind) => say("status", text, kind);
 const hex = b => [...b].map(x => x.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+const hexAddr = a => "0x" + a.toString(16).toUpperCase().padStart(6, "0");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 class UserError extends Error {}
+class NoAnswer extends Error {}
+class Stopped extends Error {}
+class Nrc extends Error { constructor(code, what) { super(what + " refused, code " + hex([code])); this.code = code; } }
 
 /* ---------- UCAN (gs_usb / candleLight) ---------- */
 const FILTERS = [
@@ -124,9 +170,14 @@ const FILTERS = [
 ];
 const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4, DEVICE_CONFIG: 5};
 const BITRATE = 500000;
+const TX_ID = 0x733, RX_ID = 0x73b;
+const RX_TRANSFERS = 6;      // USB reads kept pending, so that no frame waits for the next read
 
 class Ucan {
-  constructor(dev) { this.dev = dev; this.queue = []; this.waiter = null; this.running = false; this.errBits = 0; this.rxCount = 0; }
+  constructor(dev) {
+    this.dev = dev; this.queue = []; this.waiter = null; this.running = false;
+    this.errBits = 0; this.rxCount = 0; this.pendingOut = 0; this.sendError = null; this.verbose = true;
+  }
 
   async open() {
     const d = this.dev;
@@ -141,7 +192,7 @@ class Ucan {
         if (inp && out && !found) found = {num: i.interfaceNumber, inp: inp.endpointNumber, out: out.endpointNumber};
       }
     }
-    if (!found) throw new UserError("Dieses Gerät ist kein UCAN mit candleLight-Firmware. Falls es doch der UCAN ist, läuft darauf eine andere Firmware.");
+    if (!found) throw new UserError("This device is not a UCAN with candleLight firmware. If it is your UCAN, it runs a different firmware.");
     this.iface = found;
     await d.claimInterface(found.num);
     await this.ctrlOut(REQ.HOST_FORMAT, 1, [0x0000beef]);
@@ -149,27 +200,30 @@ class Ucan {
     const c = await this.ctrlIn(REQ.BT_CONST, 0, 40);
     const u = n => c.getUint32(n * 4, true);
     this.timing = calcTiming({fclk: u(1), t1min: u(2), t1max: u(3), t2min: u(4), t2max: u(5), brpMin: u(7), brpMax: u(8), brpInc: u(9)});
-    log("Adapter: CAN-Takt " + u(1) / 1e6 + " MHz, Timing " + this.timing.join("/"));
+    log("Adapter: CAN clock " + u(1) / 1e6 + " MHz, timing " + this.timing.join("/"));
   }
 
   async ctrlOut(request, value, words) {
     const b = new DataView(new ArrayBuffer(words.length * 4));
     words.forEach((w, i) => b.setUint32(i * 4, w, true));
     const r = await this.dev.controlTransferOut({requestType: "vendor", recipient: "interface", request, value, index: this.iface.num}, b.buffer);
-    if (r.status !== "ok") throw new Error("USB-Befehl " + request + " abgelehnt (" + r.status + ")");
+    if (r.status !== "ok") throw new Error("USB command " + request + " refused (" + r.status + ")");
   }
   async ctrlIn(request, value, len) {
     const r = await this.dev.controlTransferIn({requestType: "vendor", recipient: "interface", request, value, index: this.iface.num}, len);
-    if (r.status !== "ok" || !r.data || r.data.byteLength < len) throw new Error("USB-Abfrage " + request + " fehlgeschlagen");
+    if (r.status !== "ok" || !r.data || r.data.byteLength < len) throw new Error("USB query " + request + " failed");
     return r.data;
   }
 
   async start() {
-    await this.ctrlOut(REQ.MODE, 0, [0, 0]);              // erst aus
+    await this.ctrlOut(REQ.MODE, 0, [0, 0]);              // off first
     await this.ctrlOut(REQ.BITTIMING, 0, this.timing);    // 500 kbit/s
-    this.queue = []; this.errBits = 0; this.rxCount = 0;
-    await this.ctrlOut(REQ.MODE, 0, [1, 0]);              // ein
-    if (!this.running) { this.running = true; this.pump(); }
+    this.queue = []; this.errBits = 0; this.rxCount = 0; this.sendError = null; this.verbose = true;
+    await this.ctrlOut(REQ.MODE, 0, [1, 0]);              // on
+    if (!this.running) {
+      this.running = true;
+      for (let i = 0; i < RX_TRANSFERS; i++) this.pump();
+    }
   }
   async stop() { await this.ctrlOut(REQ.MODE, 0, [0, 0]); }
 
@@ -180,48 +234,60 @@ class Ucan {
         if (r.status === "stall") { await this.dev.clearHalt("in", this.iface.inp); continue; }
         if (r.data && r.data.byteLength >= 20) this.onFrame(r.data);
       }
-    } catch (e) {
-      this.running = false;
-      log("USB-Empfang beendet: " + e.message);
-    }
+    } catch (e) { this.lost("USB receive ended: " + e.message); }
+  }
+  lost(why) {
+    if (!this.running) return;
+    this.running = false;
+    log(why);
+    if (this.waiter) { const w = this.waiter; this.waiter = null; w(null); }
   }
   onFrame(v) {
     const id = v.getUint32(4, true);
-    if (v.getUint32(0, true) !== 0xffffffff) return;      // Echo der eigenen Nachricht
+    if (v.getUint32(0, true) !== 0xffffffff) return;      // echo of our own frame
     const data = new Uint8Array(v.buffer, v.byteOffset + 12, 8).slice(0, Math.min(v.getUint8(8), 8));
     if (id & 0x20000000) {
-      if (!this.errBits) log("CAN-Fehler 0x" + (id >>> 0).toString(16) + "  " + hex(data));
+      if (!this.errBits) log("CAN error 0x" + (id >>> 0).toString(16) + "  " + hex(data));
       this.errBits |= id & 0x1fffffff;
       return;
     }
     this.rxCount++;
-    if (id !== RX_ID) return;
-    log("← " + id.toString(16).toUpperCase() + "  " + hex(data));
+    if (id !== RX_ID || !data.length) return;
+    if (this.verbose) log("← " + id.toString(16).toUpperCase() + "  " + hex(data));
     if (this.waiter) { const w = this.waiter; this.waiter = null; w(data); }
     else this.queue.push(data);
   }
+  /* next frame from the CCM, or null after ms */
   recv(ms) {
+    if (!this.running) return Promise.reject(new Error("The connection to the UCAN was lost."));
     if (this.queue.length) return Promise.resolve(this.queue.shift());
+    if (ms <= 0) return Promise.resolve(null);
     return new Promise(res => {
-      const t = setTimeout(() => { this.waiter = null; res(null); }, Math.max(0, ms));
+      const t = setTimeout(() => { this.waiter = null; res(null); }, ms);
       this.waiter = d => { clearTimeout(t); res(d); };
     });
   }
-  async send(bytes) {
+  /* queue one frame, always 8 bytes, padded with 00 */
+  send(bytes) {
+    if (this.sendError) throw this.sendError;
     const b = new DataView(new ArrayBuffer(20));
-    b.setUint32(0, 0, true); b.setUint32(4, TX_ID, true); b.setUint8(8, 8);
-    bytes.forEach((x, i) => b.setUint8(12 + i, x));       // Rest bleibt 00: immer 8 Byte
-    log("→ " + TX_ID.toString(16).toUpperCase() + "  " + hex(new Uint8Array(b.buffer, 12, 8)));
-    const r = await Promise.race([
-      this.dev.transferOut(this.iface.out, b.buffer),
-      sleep(1500).then(() => { throw new Error("Der Adapter nimmt keine Nachricht an. UCAN abziehen und neu einstecken."); }),
-    ]);
-    if (r.status !== "ok") throw new Error("Senden fehlgeschlagen (" + r.status + ")");
+    b.setUint32(4, TX_ID, true); b.setUint8(8, 8);
+    bytes.forEach((x, i) => b.setUint8(12 + i, x));
+    if (this.verbose) log("→ " + TX_ID.toString(16).toUpperCase() + "  " + hex(new Uint8Array(b.buffer, 12, 8)));
+    this.pendingOut++;
+    this.dev.transferOut(this.iface.out, b.buffer).then(
+      r => { this.pendingOut--; if (r.status !== "ok") this.sendError = new Error("Sending failed (" + r.status + ")"); },
+      e => { this.pendingOut--; this.sendError = new Error("Sending failed: " + e.message); });
+  }
+  async drain(ms) {                                       // a late answer must not be taken for the next one
+    const end = performance.now() + ms;
+    while (performance.now() < end) await this.recv(end - performance.now());
+    this.queue.length = 0;
   }
   async close() { this.running = false; try { await this.dev.close(); } catch (e) {} }
 }
 
-/* Bit-Timing aus den Grenzwerten des Adapters, Ziel: Abtastpunkt 87,5 % */
+/* bit timing from the limits of the adapter, sample point close to 87.5 % */
 function calcTiming(c) {
   let best = null, bestErr = 1e9;
   for (let brp = c.brpMin; brp <= c.brpMax; brp += Math.max(1, c.brpInc)) {
@@ -233,56 +299,246 @@ function calcTiming(c) {
     const err = Math.abs(87.5 - 100 * (tq - t2) / tq);
     if (err < bestErr) { const p = Math.floor(t1 / 2); bestErr = err; best = [p, t1 - p, t2, 1, brp]; }
   }
-  if (!best) throw new Error("Der Adapter unterstützt 500 kbit/s nicht.");
+  if (!best) throw new Error("The adapter does not support 500 kbit/s.");
   return best;
 }
 
-/* ---------- Diagnose: nur Dienst 22 (Wert lesen) ---------- */
-const TX_ID = 0x733, RX_ID = 0x73b;
-class NoAnswer extends Error {}
+/* ---------- ISO-TP and UDS ---------- */
+const sendSingle = (can, p) => can.send([p.length, ...p]);
 
-async function readDid(can, did) {
-  can.queue.length = 0;
-  await can.send([3, 0x22, did >> 8, did & 0xff]);
-  let end = performance.now() + 1500;
-  while (performance.now() < end) {
+/* one complete answer as array, or null after ms */
+async function recvMessage(can, ms) {
+  const end = performance.now() + ms;
+  for (;;) {
     const f = await can.recv(end - performance.now());
-    if (!f) break;
-    let p = null;
-    if (f[0] >> 4 === 0) p = [...f.slice(1, 1 + (f[0] & 15))];
-    else if (f[0] >> 4 === 1) {
-      const total = (f[0] & 15) << 8 | f[1];
-      p = [...f.slice(2)];
-      await can.send([0x30, 0, 0]);
-      let sn = 1;
-      while (p.length < total) {
-        const c = await can.recv(1000);
-        if (!c) throw new Error("Antwort unvollständig");
-        if (c[0] >> 4 !== 2) continue;
-        if ((c[0] & 15) !== (sn++ & 15)) throw new Error("Teil der Antwort verloren");
-        p.push(...c.slice(1));
-      }
-      p.length = total;
+    if (!f) return null;
+    const type = f[0] >> 4;
+    if (type === 0) return [...f.subarray(1, 1 + (f[0] & 15))];
+    if (type !== 1) continue;
+    const total = (f[0] & 15) << 8 | f[1], p = [...f.subarray(2)];
+    can.send([0x30, 0, 0]);
+    let sn = 1;
+    while (p.length < total) {
+      const c = await can.recv(1000);
+      if (!c) throw new Error("Incomplete answer");
+      if (c[0] >> 4 !== 2) continue;
+      if ((c[0] & 15) !== (sn++ & 15)) throw new Error("Part of the answer was lost");
+      p.push(...c.subarray(1));
     }
-    if (!p) continue;
-    if (p[0] === 0x7f && p[1] === 0x22) {
-      if (p[2] === 0x78) { end = performance.now() + 5000; continue; }   // „bitte warten“
-      throw new Error("Abgelehnt, Code " + hex([p[2]]));
-    }
-    if (p[0] === 0x62 && p[1] === did >> 8 && p[2] === (did & 0xff)) {
-      const v = p.slice(3), t = String.fromCharCode(...v).replace(/[\0\xff\s]+$/g, "").trim();
-      return /^[\x20-\x7e]+$/.test(t) ? t : "0x " + hex(v);
-    }
+    p.length = total;
+    return p;
   }
-  throw new NoAnswer("Keine Antwort");
 }
 
-/* ---------- Ablauf ---------- */
-let can = null, busy = false;
+/* send a request and wait for its positive answer */
+async function request(can, req, what, ms = 1500) {
+  can.queue.length = 0;
+  sendSingle(can, req);
+  let end = performance.now() + ms;
+  for (;;) {
+    const p = await recvMessage(can, end - performance.now());
+    if (!p) throw new NoAnswer("No answer to " + what);
+    if (p[0] === 0x7f && p[1] === req[0]) {
+      if (p[2] === 0x78) { end = performance.now() + 5000; continue; }    // "please wait"
+      throw new Nrc(p[2], what);
+    }
+    if (p[0] === req[0] + 0x40) return p;
+  }
+}
+
+async function readDid(can, did) {
+  const p = await request(can, [0x22, did >> 8, did & 0xff], "reading " + did.toString(16).toUpperCase());
+  if (p[1] !== did >> 8 || p[2] !== (did & 0xff)) throw new Error("Unexpected answer");
+  const v = p.slice(3), t = String.fromCharCode(...v).replace(/[\0\xff\s]+$/g, "").trim();
+  return /^[\x20-\x7e]+$/.test(t) ? t : "0x " + hex(v);
+}
+
+/* Which software answers? "boot", "app" or null. Only the bootloader supports service 23. */
+async function probeState(can, ms = 500) {
+  await can.drain(50);
+  sendSingle(can, [0x23, 0x14, 0, 0, 0, 0, 1]);
+  const end = performance.now() + ms;
+  for (;;) {
+    const p = await recvMessage(can, end - performance.now());
+    if (!p) break;
+    if (p[0] === 0x63) return "boot";
+    if (p[0] === 0x7f && p[1] === 0x23 && p[2] !== 0x78) return p[2] === 0x11 ? "app" : "boot";
+  }
+  await can.drain(200);
+  return null;
+}
+
+async function enterBootloader(can, state) {
+  if (!state) throw new NoAnswer("The module does not answer");
+  if (state === "boot") return;
+  await request(can, [0x10, 0x03], "extended session");
+  await request(can, [0x10, 0x02], "programming session");
+  const end = performance.now() + 8000;
+  while (performance.now() < end) {
+    await sleep(300);
+    if (await probeState(can) === "boot") { log("Bootloader active"); return; }
+  }
+  throw new Error("The module did not switch to its bootloader.");
+}
+
+/* ---------- Flash read-out ---------- */
+const CHUNK = 6;             // the bootloader answers with single frames only
+const REGIONS = [
+  {key: "code", label: "code flash", start: 0x000000, size: 0xc0000},
+  {key: "data", label: "data flash", start: 0x800000, size: 0x10000},
+  {key: "shadow", label: "shadow flash", start: 0x200000, size: 0x4000},
+];
+const APP_BASE = 0x8000, APP_LAST = 0xbffff;
+const STOCK_APP_SHA256 = "e7bfc504a2ffce31c752e2d4fbc86d131c72ee6be7c1afdd0e7a76a2af48796d";
+
+async function readChunk(can, addr, n) {
+  for (let t = 0; t < 3; t++) {
+    sendSingle(can, [0x23, 0x14, addr >>> 24, addr >> 16 & 255, addr >> 8 & 255, addr & 255, n]);
+    let end = performance.now() + 300;
+    for (;;) {
+      const f = await can.recv(end - performance.now());
+      if (!f) break;
+      if (f[0] === n + 1 && f[1] === 0x63) return f.subarray(2, 2 + n);
+      if (f[0] >= 3 && f[0] <= 7 && f[1] === 0x7f && f[2] === 0x23) {
+        if (f[3] === 0x78) { end = performance.now() + 2000; continue; }
+        throw new Nrc(f[3], "reading " + hexAddr(addr));
+      }
+    }
+    await can.drain(200);    // the answer does not repeat the address: never mix up a late one
+  }
+  throw new NoAnswer("No answer at " + hexAddr(addr));
+}
+
+/* After an interruption (call, app switch) the module may be back in normal operation. */
+async function recover(can) {
+  const end = performance.now() + 12000;
+  for (;;) {
+    const st = await probeState(can);
+    if (st) return enterBootloader(can, st);
+    if (performance.now() > end) throw new NoAnswer("The module stopped answering");
+    await sleep(500);
+  }
+}
+
+async function readRegion(can, reg, job) {
+  const out = new Uint8Array(reg.size), before = job.done;
+  for (let off = 0; off < reg.size;) {
+    if (job.stop) throw new Stopped("Stopped");
+    const n = Math.min(CHUNK, reg.size - off);
+    try {
+      out.set(await readChunk(can, reg.start + off, n), off);
+      off += n;
+    } catch (e) {
+      const again = e instanceof NoAnswer || (e instanceof Nrc && e.code === 0x11);
+      if (!again || !can.running || can.sendError || ++job.interruptions > 5) throw e;
+      log(e.message + ", trying to continue");
+      can.verbose = true;
+      await recover(can);
+      can.verbose = false;
+      if (reg.key === "data") off = 0;                    // the application may have changed it meanwhile
+    }
+    job.done = before + off;
+    job.tick();
+  }
+  return out;
+}
+
+/* ---------- Image checks ---------- */
+const CRC16 = Uint16Array.from({length: 256}, (_, i) => { for (let k = 0; k < 8; k++) i = i & 1 ? i >> 1 ^ 0xa001 : i >> 1; return i; });
+const CRC32 = Uint32Array.from({length: 256}, (_, i) => { for (let k = 0; k < 8; k++) i = i & 1 ? i >>> 1 ^ 0xedb88320 : i >>> 1; return i; });
+
+/* the check that the bootloader makes itself; returns a problem or "" */
+function checkCode(img) {
+  const v = new DataView(img.buffer, img.byteOffset, img.length), n = v.getUint16(0x801e);
+  if (!n || n > 32) return "implausible segment table";
+  let crc = v.getUint16(0x8013);
+  for (let i = 0; i < n; i++) {
+    const s = v.getUint32(0x8020 + 8 * i), e = v.getUint32(0x8024 + 8 * i);
+    if (s < APP_BASE || s > e || e > APP_LAST) return "segment outside the application";
+    for (let a = s; a <= e; a++) crc = crc >> 8 ^ CRC16[(crc ^ img[a]) & 255];
+  }
+  return crc === v.getUint16(0x801c) ? "" : "checksum mismatch";
+}
+async function sha256(b) { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", b))).replace(/ /g, "").toLowerCase(); }
+
+/* ID record in the data flash: "00", production date (BCD), MAC (6 bytes), "1104" */
+function unitId(d) {
+  for (let i = 0; i + 16 <= d.length; i++) {
+    if (d[i] !== 0x30 || d[i + 1] !== 0x30 || (d[i + 2] !== 0x19 && d[i + 2] !== 0x20)) continue;
+    if (d[i + 3] > 0x99 || d[i + 4] > 0x99 || d[i + 5] > 0x99) continue;
+    if (d[i + 12] !== 0x31 || d[i + 13] !== 0x31 || d[i + 14] !== 0x30 || d[i + 15] !== 0x34) continue;
+    const h = hex(d.subarray(i + 2, i + 6)).split(" ");
+    return {mac: hex(d.subarray(i + 6, i + 12)).replace(/ /g, "-"), prod: h[0] + h[1] + "-" + h[2] + "-" + h[3]};
+  }
+  return {mac: "", prod: ""};
+}
+
+/* ZIP without compression */
+function makeZip(files, now) {
+  const enc = new TextEncoder(), parts = [], dir = [];
+  const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+  const date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+  let pos = 0, dirLen = 0;
+  for (const [name, data] of files) {
+    const nm = enc.encode(name);
+    let crc = 0xffffffff;
+    for (const b of data) crc = crc >>> 8 ^ CRC32[(crc ^ b) & 255];
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const head = (central) => {
+      const v = new DataView(new ArrayBuffer(central ? 46 : 30));
+      let o = 0;
+      const w2 = x => { v.setUint16(o, x, true); o += 2; }, w4 = x => { v.setUint32(o, x, true); o += 4; };
+      w4(central ? 0x02014b50 : 0x04034b50);
+      if (central) w2(20);
+      w2(20); w2(0); w2(0); w2(time); w2(date); w4(crc); w4(data.length); w4(data.length); w2(nm.length); w2(0);
+      if (central) { w2(0); w2(0); w2(0); w4(0); w4(pos); }
+      return v.buffer;
+    };
+    parts.push(head(false), nm, data);
+    dir.push(head(true), nm);
+    pos += 30 + nm.length + data.length;
+    dirLen += 46 + nm.length;
+  }
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true);
+  e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, dirLen, true); e.setUint32(16, pos, true);
+  return new Blob([...parts, ...dir, e.buffer], {type: "application/zip"});
+}
+
+/* same folder layout as readout.py --folder */
+async function buildDump(mem, info) {
+  const now = new Date(), two = x => String(x).padStart(2, "0");
+  const day = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+  const stamp = day + "_" + two(now.getHours()) + two(now.getMinutes());
+  const id = unitId(mem.data), tag = id.mac || "unknown-unit", folder = stamp + "_" + tag + "/";
+  const app = await sha256(mem.code.subarray(APP_BASE, APP_LAST + 1));
+  const problem = checkCode(mem.code), stock = app === STOCK_APP_SHA256;
+  const bins = REGIONS.map(r => ["ccm_" + tag + "_" + r.key + "flash.bin", mem[r.key],
+    r.label + " " + hexAddr(r.start) + ".." + hexAddr(r.start + r.size - 1)]);
+  let sums = "";
+  for (const [name, data] of bins) sums += await sha256(data) + " *" + name + "\n";
+  const text = [
+    "CCM read-out " + day + " " + two(now.getHours()) + ":" + two(now.getMinutes()) + " with https://uhi22.github.io/can-on-android/",
+    "MAC: " + (id.mac || "not found") + "   production date: " + (id.prod || "-"),
+    "part number (F187): " + (info.part || "-") + "   software version (F195): " + (info.version || "-"),
+    "application region 0x8000..0xBFFFF sha256: " + app,
+    "application checksum: " + (problem || "OK"), "",
+    ...bins.map(b => b[0] + ": " + b[2]), "",
+    stock ? "ORIGINAL firmware (the analysed version). Keep this folder: the code flash file is your way back to the original firmware (flash.py --file <...>_codeflash.bin)."
+          : "NOT the original analysed firmware (already patched, or another version). For patching and for going back to stock use your original read-out.", ""].join("\n");
+  const enc = new TextEncoder();
+  const files = [...bins.map(b => [folder + b[0], b[1]]), [folder + "SHA256SUMS.txt", enc.encode(sums)], [folder + "info.txt", enc.encode(text)]];
+  return {blob: makeZip(files, now), name: "ccm_readout_" + stamp + "_" + tag + ".zip", id, problem, stock, app};
+}
+
+/* ---------- Page ---------- */
+let can = null, busy = false, job = null, dump = null, saved = true;
 function buttons() {
-  $("connect").disabled = $("connectAny").disabled = busy;
+  $("connect").disabled = $("connectAny").disabled = $("safe").disabled = busy;
   $("read").disabled = busy || !can;
-  $("connect").textContent = can ? "Neu verbinden" : "UCAN verbinden";
+  $("dump").disabled = busy || !can || !$("safe").checked;
+  $("connect").textContent = can ? "Reconnect" : "Connect UCAN";
   $("connect").className = can ? "plain" : "primary";
 }
 
@@ -292,91 +548,199 @@ async function connect(any) {
   try {
     const dev = await navigator.usb.requestDevice(any ? {filters: []} : {filters: FILTERS});
     if (can) { await can.close(); can = null; }
-    log("Gerät: " + (dev.productName || "?") + " (" + dev.vendorId.toString(16) + ":" + dev.productId.toString(16) + ")");
+    log("Device: " + (dev.productName || "?") + " (" + dev.vendorId.toString(16) + ":" + dev.productId.toString(16) + ")");
     const c = new Ucan(dev);
     try { await c.open(); } catch (e) { await c.close(); throw e; }
     can = c;
-    status("UCAN verbunden. Auto einschalten und „Version lesen“ tippen.", "ok");
+    status("UCAN connected. Switch the car on and tap \"Read version\".", "ok");
   } catch (e) {
-    if (e.name === "NotFoundError") status("Kein Gerät ausgewählt." + (can ? " Die bisherige Verbindung bleibt." : ""), "warn");
+    if (e.name === "NotFoundError") status("No device selected." + (can ? " The current connection stays active." : ""), "warn");
     else if (e instanceof UserError) status(e.message, "bad");
-    else status("Verbinden fehlgeschlagen: " + e.message + " Eventuell benutzt eine andere App den UCAN. Schließen, UCAN neu einstecken und noch einmal versuchen.", "bad");
+    else status("Connecting failed: " + e.message + " Another app may be using the UCAN. Close it, plug the UCAN in again and retry.", "bad");
   }
   busy = false; buttons();
+}
+
+/* text for a failed request */
+function explain(c, e) {
+  log("CAN frames received: " + c.rxCount + ", error bits: 0x" + c.errBits.toString(16) + ", unsent: " + c.pendingOut);
+  if (!c.running) return "The connection to the UCAN was lost. Plug it in again and reconnect.";
+  if (!(e instanceof NoAnswer)) return e.message[0].toUpperCase() + e.message.slice(1).replace(/\.?$/, ".");
+  if (c.errBits) return "The UCAN has no contact to the CAN bus. Is the car switched on? Are CAN-H (pin 6) and CAN-L (pin 14) the right way round?";
+  if (c.pendingOut) return "The adapter does not accept messages. Unplug the UCAN and plug it in again.";
+  return "The module does not answer. Switch the car fully on, check the wiring and try again.";
+}
+
+async function readIds(c) {
+  let version;
+  for (let n = 1; ; n++) {
+    try { version = await readDid(c, 0xf195); break; }
+    catch (e) { if (n >= 3 || !(e instanceof NoAnswer)) throw e; log("No answer, trying again"); }
+  }
+  const r = {version};
+  for (const [k, did] of [["part", 0xf187], ["hw", 0xf193]]) {
+    try { r[k] = await readDid(c, did); } catch (e) { r[k] = "not readable"; log(k + ": " + e.message); }
+  }
+  return r;
 }
 
 async function readAll() {
   if (busy || !can) return;
   busy = true; buttons();
   $("result").hidden = true;
-  status("Frage das Lademodul ab …");
+  status("Asking the module …");
   const c = can;
   try {
     await c.start();
     await sleep(150);
-    let version;
-    for (let n = 1; ; n++) {
-      try { version = await readDid(c, 0xf195); break; }
-      catch (e) { if (n >= 3 || !(e instanceof NoAnswer)) throw e; log("Keine Antwort, neuer Versuch"); }
-    }
-    const other = {};
-    for (const [k, did] of [["part", 0xf187], ["hw", 0xf193]]) {
-      try { other[k] = await readDid(c, did); } catch (e) { other[k] = "nicht lesbar"; log(k + ": " + e.message); }
-    }
-    show(version, other.part, other.hw);
-    status("Fertig gelesen.", "ok");
-  } catch (e) {
-    if (e instanceof NoAnswer) {
-      if (c.errBits) status("Der UCAN hat keinen Kontakt zum CAN-Bus. Ist das Auto eingeschaltet? Sind CAN-H (Pin 6) und CAN-L (Pin 14) richtig herum angeschlossen?", "bad");
-      else status("Das Lademodul antwortet nicht. Auto ganz einschalten, Verkabelung prüfen und noch einmal lesen.", "bad");
-      log("Empfangene CAN-Nachrichten: " + c.rxCount + ", Fehlerbits: 0x" + c.errBits.toString(16));
-    } else status("Lesen fehlgeschlagen: " + e.message, "bad");
-  }
-  try { await c.stop(); } catch (e) { log("Stopp: " + e.message); }
+    show(await readIds(c));
+    status("Done.", "ok");
+  } catch (e) { status(explain(c, e), "bad"); }
+  try { await c.stop(); } catch (e) { log("Stop: " + e.message); }
   busy = false; buttons();
 }
 
-const FORUM = "https://www.goingelectric.de/forum/viewtopic.php?t=102193";
 function forumLink(text) {
   const a = document.createElement("a");
   a.href = FORUM; a.target = "_blank"; a.rel = "noopener"; a.textContent = text;
   return a;
 }
-function show(version, part, hw) {
+function show({version, part, hw}) {
   $("version").textContent = version; $("part").textContent = part; $("hw").textContent = hw;
-  const v = $("verdict"), samePart = part === "91950G7200";
-  if (version === "103" && samePart) {
-    v.className = "status ok"; v.textContent = "Version und Teilenummer passen zum Patch. Endgültig prüft das patch.py beim Patchen.";
+  const v = $("verdict");
+  if (version === "103" && part === "91950G7200") {
+    v.className = "status ok"; v.textContent = "Version and part number match the charge current patch. The final check is made by patch.py.";
   } else if (version === "103") {
-    v.className = "status warn"; v.textContent = "Die Version passt. Die Teilenummer 91950G7200 ließ sich nicht bestätigen. Vor dem Flashen ";
-    v.append(forumLink("im Forum nachfragen"), ".");
+    v.className = "status warn"; v.textContent = "The version matches the charge current patch, but the part number 91950G7200 could not be confirmed. Before flashing, ";
+    v.append(forumLink("ask in the forum"), ".");
   } else {
-    v.className = "status bad"; v.textContent = "Der Patch passt nicht: Er gilt nur für Version 103 (Stand 16.12.2026). Nicht flashen, sondern ";
-    v.append(forumLink("im Forum nachfragen"), ".");
+    v.className = "status bad"; v.textContent = "The charge current patch does not fit: it is made for version 103 only (as of 16 Dec 2026). Do not flash it. Instead, ";
+    v.append(forumLink("ask in the forum"), ".");
   }
   $("result").hidden = false;
-  log("Version " + version + ", Teilenummer " + part + ", Hardware " + hw);
+  log("Version " + version + ", part number " + part + ", hardware " + hw);
   $("result").scrollIntoView({block: "nearest"});
 }
 
-$("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(lines.join("\n")); $("copy").textContent = "Kopiert"; }
-  catch (e) { getSelection().selectAllChildren($("log")); $("copy").textContent = "Text ist markiert, bitte kopieren"; }
-  setTimeout(() => $("copy").textContent = "Protokoll kopieren", 2500);
+let wakeLock = null;
+async function keepAwake() {
+  if (!job || document.visibilityState !== "visible") return;
+  try { wakeLock = await navigator.wakeLock.request("screen"); }
+  catch (e) { log("Screen lock not available: " + e.message); }
+}
+
+async function readFlash() {
+  if (busy || !can || !$("safe").checked) return;
+  if (!saved && !confirm("The last read-out is not saved yet. Discard it and start again?")) return;
+  busy = true; buttons();
+  dump = null; saved = true;
+  $("dresult").hidden = true; $("work").hidden = false; $("cancel").disabled = false;
+  const c = can, total = REGIONS.reduce((s, r) => s + r.size, 0);
+  let t0 = 0, shown = 0, entered = false, end = null;
+  job = {done: 0, stop: false, interruptions: 0, tick() {
+    const now = performance.now();
+    if (now - shown < 250 && this.done < total) return;
+    shown = now;
+    const rate = this.done / (now - t0) * 1000, left = (total - this.done) / rate;
+    $("bar").value = this.done / total;
+    $("pct").textContent = Math.floor(this.done / total * 100) + " %, " + (rate / 1000).toFixed(1) + " KB/s";
+    $("eta").textContent = this.done < 20000 ? "" : left > 90 ? Math.round(left / 60) + " min left" : Math.ceil(left) + " s left";
+  }};
+  $("bar").value = 0; $("pct").textContent = "0 %"; $("eta").textContent = "";
+  say("dstatus", "Switching the module to its bootloader …");
+  keepAwake();
+  try {
+    await c.start();
+    await sleep(150);
+    let st = null;
+    for (let n = 0; n < 3 && !st; n++) st = await probeState(c);
+    let info = {};
+    if (st === "app") { try { info = await readIds(c); } catch (e) { log("Version not read: " + e.message); } }
+    if (job.stop) throw new Stopped("Stopped");
+    entered = !!st;
+    await enterBootloader(c, st);
+    await c.drain(200);
+    const mem = {};
+    t0 = performance.now();
+    c.verbose = false;
+    for (const r of REGIONS) {
+      say("dstatus", "Reading " + r.label + " … Do not unplug anything.");
+      mem[r.key] = await readRegion(c, r, job);
+    }
+    log("Read " + total + " bytes in " + Math.round((performance.now() - t0) / 1000) + " s, interruptions: " + job.interruptions);
+    dump = await buildDump(mem, info);
+    saved = false;
+    end = dump.problem ? ["Read-out finished, but the code flash failed its checksum test.", "bad"] : ["Read-out complete. Save the file now.", "ok"];
+  } catch (e) {
+    end = e instanceof Stopped ? ["Stopped. Nothing was saved.", "warn"] : ["Read-out failed: " + explain(c, e), "bad"];
+  }
+  c.verbose = true;
+  if (entered) {
+    $("cancel").disabled = true;
+    try { await c.drain(100); await request(c, [0x11, 0x01], "reset"); log("Module restarted into normal operation"); }
+    catch (e) {
+      log("Reset: " + e.message);
+      end[0] += " The restart of the module was not confirmed: switch the car off and on again before you drive or charge.";
+      if (end[1] === "ok") end[1] = "warn";
+    }
+  }
+  try { await c.stop(); } catch (e) { log("Stop: " + e.message); }
+  job = null;
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  $("work").hidden = true;
+  say("dstatus", ...end);
+  if (dump) showDump();
+  busy = false; buttons();
+}
+
+function showDump() {
+  const v = $("dverdict");
+  $("dcrc").textContent = dump.problem || "OK";
+  $("dmac").textContent = dump.id.mac || "not found";
+  $("dprod").textContent = dump.id.prod || "not found";
+  if (dump.problem) { v.className = "status bad"; v.textContent = "The application checksum does not match. Do not use this file for patching or flashing. Read the flash again."; }
+  else if (dump.stock) { v.className = "status ok"; v.textContent = "Original firmware 103, suitable for patch.py. Keep this file safe."; }
+  else { v.className = "status warn"; v.textContent = "The data is consistent, but this is not the original firmware 103. It is another version or already patched, and patch.py will refuse it."; }
+  log("Application sha256 " + dump.app + ", checksum " + (dump.problem || "OK"));
+  $("dresult").hidden = false;
+}
+
+$("save").onclick = () => {
+  if (!dump) return;
+  const a = document.createElement("a"), url = URL.createObjectURL(dump.blob);
+  a.href = url; a.download = dump.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  saved = true;
+  say("dstatus", "Check that " + dump.name + " is in your downloads.", "ok");
 };
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(lines.join("\n")); $("copy").textContent = "Copied"; }
+  catch (e) { getSelection().selectAllChildren($("log")); $("copy").textContent = "Text is selected, please copy it"; }
+  setTimeout(() => $("copy").textContent = "Copy log", 2500);
+};
+$("cancel").onclick = () => { if (job) { job.stop = true; $("cancel").disabled = true; } };
+$("safe").onchange = buttons;
+document.addEventListener("visibilitychange", () => {
+  if (!job) return;
+  log("Page " + document.visibilityState);
+  keepAwake();
+});
+addEventListener("beforeunload", e => { if (job || !saved) e.preventDefault(); });
 
 if (!navigator.usb) {
-  $("connect").disabled = $("connectAny").disabled = true;
+  $("connect").disabled = $("connectAny").disabled = $("safe").disabled = true;
   status(window.isSecureContext
-    ? "Dieser Browser kann nicht auf USB zugreifen. Bitte die Seite in Chrome auf Android öffnen."
-    : "USB geht nur über eine sichere Adresse. Bitte die Seite über https:// öffnen, zum Beispiel mit GitHub Pages.", "bad");
+    ? "This browser cannot access USB devices. Please open this page in Chrome on Android."
+    : "USB works on secure addresses only. Please open this page with https://.", "bad");
 } else {
   $("connect").onclick = () => connect(false);
   $("connectAny").onclick = () => connect(true);
   $("read").onclick = readAll;
+  $("dump").onclick = readFlash;
   navigator.usb.addEventListener("disconnect", e => {
-    if (can && e.device === can.dev) { can.running = false; can = null; buttons(); status("UCAN wurde abgezogen.", "warn"); }
+    if (can && e.device === can.dev) { can.lost("UCAN unplugged"); can = null; buttons(); status("The UCAN was unplugged.", "warn"); }
   });
+  buttons();
 }
 </script>
 </body>
