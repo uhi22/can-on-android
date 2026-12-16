@@ -23,6 +23,8 @@ h1{font-size:1.45rem;line-height:1.25;margin:0 0 4px;text-wrap:balance}
 h2{font-size:1.05rem;margin:0 0 8px}
 p{margin:0 0 12px}
 .muted{color:var(--muted)}
+a{color:var(--accent)}
+.status a{color:inherit;font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
 button{font:inherit;font-weight:600;min-height:52px;padding:10px 18px;border-radius:10px;border:2px solid var(--accent);cursor:pointer;width:100%}
 button.primary{background:var(--accent);color:var(--on-accent)}
@@ -47,6 +49,7 @@ pre{font:13px/1.5 ui-monospace,"Roboto Mono",monospace;background:var(--bg);bord
 <main>
   <h1>CCM-Version lesen</h1>
   <p class="muted">Hyundai Ioniq 28 kWh mit UCAN-Adapter. Diese Seite fragt nur ab und ändert nichts am Auto.</p>
+  <p class="status warn"><strong>Experimentell:</strong> Das ist ein Bastelprojekt ohne Gewähr. Nutzung auf eigene Gefahr.</p>
 
   <section class="card">
     <h2>Vorher</h2>
@@ -333,15 +336,23 @@ async function readAll() {
   busy = false; buttons();
 }
 
+const FORUM = "https://www.goingelectric.de/forum/viewtopic.php?t=102193";
+function forumLink(text) {
+  const a = document.createElement("a");
+  a.href = FORUM; a.target = "_blank"; a.rel = "noopener"; a.textContent = text;
+  return a;
+}
 function show(version, part, hw) {
   $("version").textContent = version; $("part").textContent = part; $("hw").textContent = hw;
   const v = $("verdict"), samePart = part === "91950G7200";
   if (version === "103" && samePart) {
     v.className = "status ok"; v.textContent = "Version und Teilenummer passen zum Patch. Endgültig prüft das patch.py beim Patchen.";
   } else if (version === "103") {
-    v.className = "status warn"; v.textContent = "Die Version passt. Die Teilenummer 91950G7200 ließ sich nicht bestätigen. Vor dem Flashen bei uhi nachfragen.";
+    v.className = "status warn"; v.textContent = "Die Version passt. Die Teilenummer 91950G7200 ließ sich nicht bestätigen. Vor dem Flashen ";
+    v.append(forumLink("im Forum nachfragen"), ".");
   } else {
-    v.className = "status bad"; v.textContent = "Der Patch passt nicht: Er gilt nur für Version 103 (Stand 16.12.2026). Nicht flashen, sondern bei uhi im Forum nachfragen.";
+    v.className = "status bad"; v.textContent = "Der Patch passt nicht: Er gilt nur für Version 103 (Stand 16.12.2026). Nicht flashen, sondern ";
+    v.append(forumLink("im Forum nachfragen"), ".");
   }
   $("result").hidden = false;
   log("Version " + version + ", Teilenummer " + part + ", Hardware " + hw);
