@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Ioniq 28 kWh: CCM-Version lesen</title>
+<style>
+:root{
+  --bg:#eef1f4; --card:#ffffff; --ink:#15202b; --muted:#55636f; --line:#d3dae0;
+  --accent:#0b5cad; --on-accent:#ffffff;
+  --ok:#17663a; --ok-bg:#e0f2e6; --bad:#9c2a1c; --bad-bg:#fbe6e2; --warn:#7a4b00; --warn-bg:#fdf0d5;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#10161c; --card:#1a232c; --ink:#e8edf1; --muted:#a3b0bb; --line:#33404b;
+  --accent:#7db8f5; --on-accent:#0a1a2a;
+  --ok:#8fdcad; --ok-bg:#163524; --bad:#ffb3a6; --bad-bg:#46201a; --warn:#f5cf86; --warn-bg:#3d2e10;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.45rem;line-height:1.25;margin:0 0 4px;text-wrap:balance}
+h2{font-size:1.05rem;margin:0 0 8px}
+p{margin:0 0 12px}
+.muted{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+button{font:inherit;font-weight:600;min-height:52px;padding:10px 18px;border-radius:10px;border:2px solid var(--accent);cursor:pointer;width:100%}
+button.primary{background:var(--accent);color:var(--on-accent)}
+button.plain{background:transparent;color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button+button{margin-top:10px}
+.status{margin:14px 0 0;padding:12px 14px;border-radius:10px;border:1px solid var(--line);overflow-wrap:anywhere}
+.status.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.status.bad{background:var(--bad-bg);color:var(--bad);border-color:transparent}
+.status.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.version{font-size:3.6rem;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:14px 0 0}
+dt{color:var(--muted)} dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+ol,ul{margin:0;padding-left:1.3em} li+li{margin-top:6px}
+summary{font-weight:600;cursor:pointer;padding:4px 0}
+pre{font:13px/1.5 ui-monospace,"Roboto Mono",monospace;background:var(--bg);border-radius:8px;padding:12px;margin:12px 0;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>CCM-Version lesen</h1>
+  <p class="muted">Hyundai Ioniq 28 kWh mit UCAN-Adapter. Diese Seite fragt nur ab und ändert nichts am Auto.</p>
+
+  <section class="card">
+    <h2>Vorher</h2>
+    <ol>
+      <li>UCAN mit der OBD-Buchse verbinden: CAN-H an Pin 6, CAN-L an Pin 14, Masse an Pin 5.</li>
+      <li>Auto einschalten. Es darf nicht laden und muss stehen.</li>
+      <li>UCAN per USB-C ans Handy stecken.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <button id="connect" class="primary" type="button">UCAN verbinden</button>
+    <button id="read" class="primary" type="button" disabled>Version lesen</button>
+    <p id="status" class="status" role="status" aria-live="polite">Noch nicht verbunden.</p>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <h2>Softwareversion</h2>
+    <div id="version" class="version"></div>
+    <p id="verdict" class="status"></p>
+    <dl>
+      <dt>Teilenummer</dt><dd id="part"></dd>
+      <dt>Hardwareversion</dt><dd id="hw"></dd>
+    </dl>
+  </section>
+
+  <details class="card">
+    <summary>UCAN erscheint nicht in der Auswahl?</summary>
+    <ul style="margin-top:10px">
+      <li>Seite in Chrome öffnen, nicht im Browser einer anderen App.</li>
+      <li>In den Android-Einstellungen nach „OTG“ suchen und es einschalten, falls es den Punkt gibt.</li>
+      <li>Anderes USB-C-Kabel nehmen. Reine Ladekabel übertragen keine Daten.</li>
+      <li>Andere Apps schließen, die den UCAN benutzen.</li>
+    </ul>
+    <p style="margin-top:14px"><button id="connectAny" class="plain" type="button">Alle USB-Geräte anzeigen</button></p>
+  </details>
+
+  <details class="card">
+    <summary>Protokoll</summary>
+    <pre id="log"></pre>
+    <button id="copy" class="plain" type="button">Protokoll kopieren</button>
+  </details>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ---------- Anzeige ---------- */
+const lines = [];
+function log(t) {
+  lines.push(new Date().toLocaleTimeString("de-DE") + "  " + t);
+  if (lines.length > 400) lines.shift();
+  $("log").textContent = lines.join("\n");
+}
+function status(text, kind = "") {
+  $("status").textContent = text;
+  $("status").className = "status " + kind;
+  log("» " + text);
+}
+const hex = b => [...b].map(x => x.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+class UserError extends Error {}
+
+/* ---------- UCAN (gs_usb / candleLight) ---------- */
+const FILTERS = [
+  {vendorId: 0x1d50, productId: 0x606f},
+  {vendorId: 0x1209, productId: 0x2323},
+  {vendorId: 0x1cd2, productId: 0x606f},
+  {vendorId: 0x16d0, productId: 0x10b8},
+  {vendorId: 0x1209, productId: 0xca01},
+];
+const REQ = {HOST_FORMAT: 0, BITTIMING: 1, MODE: 2, BT_CONST: 4, DEVICE_CONFIG: 5};
+const BITRATE = 500000;
+
+class Ucan {
+  constructor(dev) { this.dev = dev; this.queue = []; this.waiter = null; this.running = false; this.errBits = 0; this.rxCount = 0; }
+
+  async open() {
+    const d = this.dev;
+    await d.open();
+    if (!d.configuration) await d.selectConfiguration(1);
+    let found = null;
+    for (const i of d.configuration.interfaces) {
+      for (const alt of i.alternates) {
+        if (alt.interfaceClass !== 0xff) continue;
+        const inp = alt.endpoints.find(e => e.direction === "in" && e.type === "bulk");
+        const out = alt.endpoints.find(e => e.direction === "out" && e.type === "bulk");
+        if (inp && out && !found) found = {num: i.interfaceNumber, inp: inp.endpointNumber, out: out.endpointNumber};
+      }
+    }
+    if (!found) throw new UserError("Dieses Gerät ist kein UCAN mit candleLight-Firmware. Falls es doch der UCAN ist, läuft darauf eine andere Firmware.");
+    this.iface = found;
+    await d.claimInterface(found.num);
+    await this.ctrlOut(REQ.HOST_FORMAT, 1, [0x0000beef]);
+    await this.ctrlIn(REQ.DEVICE_CONFIG, 1, 12);
+    const c = await this.ctrlIn(REQ.BT_CONST, 0, 40);
+    const u = n => c.getUint32(n * 4, true);
+    this.timing = calcTiming({fclk: u(1), t1min: u(2), t1max: u(3), t2min: u(4), t2max: u(5), brpMin: u(7), brpMax: u(8), brpInc: u(9)});
+    log("Adapter: CAN-Takt " + u(1) / 1e6 + " MHz, Timing " + this.timing.join("/"));
+  }
+
+  async ctrlOut(request, value, words) {
+    const b = new DataView(new ArrayBuffer(words.length * 4));
+    words.forEach((w, i) => b.setUint32(i * 4, w, true));
+    const r = await this.dev.controlTransferOut({requestType: "vendor", recipient: "interface", request, value, index: this.iface.num}, b.buffer);
+    if (r.status !== "ok") throw new Error("USB-Befehl " + request + " abgelehnt (" + r.status + ")");
+  }
+  async ctrlIn(request, value, len) {
+    const r = await this.dev.controlTransferIn({requestType: "vendor", recipient: "interface", request, value, index: this.iface.num}, len);
+    if (r.status !== "ok" || !r.data || r.data.byteLength < len) throw new Error("USB-Abfrage " + request + " fehlgeschlagen");
+    return r.data;
+  }
+
+  async start() {
+    await this.ctrlOut(REQ.MODE, 0, [0, 0]);              // erst aus
+    await this.ctrlOut(REQ.BITTIMING, 0, this.timing);    // 500 kbit/s
+    this.queue = []; this.errBits = 0; this.rxCount = 0;
+    await this.ctrlOut(REQ.MODE, 0, [1, 0]);              // ein
+    if (!this.running) { this.running = true; this.pump(); }
+  }
+  async stop() { await this.ctrlOut(REQ.MODE, 0, [0, 0]); }
+
+  async pump() {
+    try {
+      while (this.running) {
+        const r = await this.dev.transferIn(this.iface.inp, 64);
+        if (r.status === "stall") { await this.dev.clearHalt("in", this.iface.inp); continue; }
+        if (r.data && r.data.byteLength >= 20) this.onFrame(r.data);
+      }
+    } catch (e) {
+      this.running = false;
+      log("USB-Empfang beendet: " + e.message);
+    }
+  }
+  onFrame(v) {
+    const id = v.getUint32(4, true);
+    if (v.getUint32(0, true) !== 0xffffffff) return;      // Echo der eigenen Nachricht
+    const data = new Uint8Array(v.buffer, v.byteOffset + 12, 8).slice(0, Math.min(v.getUint8(8), 8));
+    if (id & 0x20000000) {
+      if (!this.errBits) log("CAN-Fehler 0x" + (id >>> 0).toString(16) + "  " + hex(data));
+      this.errBits |= id & 0x1fffffff;
+      return;
+    }
+    this.rxCount++;
+    if (id !== RX_ID) return;
+    log("← " + id.toString(16).toUpperCase() + "  " + hex(data));
+    if (this.waiter) { const w = this.waiter; this.waiter = null; w(data); }
+    else this.queue.push(data);
+  }
+  recv(ms) {
+    if (this.queue.length) return Promise.resolve(this.queue.shift());
+    return new Promise(res => {
+      const t = setTimeout(() => { this.waiter = null; res(null); }, Math.max(0, ms));
+      this.waiter = d => { clearTimeout(t); res(d); };
+    });
+  }
+  async send(bytes) {
+    const b = new DataView(new ArrayBuffer(20));
+    b.setUint32(0, 0, true); b.setUint32(4, TX_ID, true); b.setUint8(8, 8);
+    bytes.forEach((x, i) => b.setUint8(12 + i, x));       // Rest bleibt 00: immer 8 Byte
+    log("→ " + TX_ID.toString(16).toUpperCase() + "  " + hex(new Uint8Array(b.buffer, 12, 8)));
+    const r = await Promise.race([
+      this.dev.transferOut(this.iface.out, b.buffer),
+      sleep(1500).then(() => { throw new Error("Der Adapter nimmt keine Nachricht an. UCAN abziehen und neu einstecken."); }),
+    ]);
+    if (r.status !== "ok") throw new Error("Senden fehlgeschlagen (" + r.status + ")");
+  }
+  async close() { this.running = false; try { await this.dev.close(); } catch (e) {} }
+}
+
+/* Bit-Timing aus den Grenzwerten des Adapters, Ziel: Abtastpunkt 87,5 % */
+function calcTiming(c) {
+  let best = null, bestErr = 1e9;
+  for (let brp = c.brpMin; brp <= c.brpMax; brp += Math.max(1, c.brpInc)) {
+    const tq = c.fclk / (brp * BITRATE);
+    if (!Number.isInteger(tq) || tq < 1 + c.t1min + c.t2min) continue;
+    const t2 = Math.max(c.t2min, Math.min(c.t2max, Math.round(tq / 8)));
+    const t1 = tq - 1 - t2;
+    if (t1 < c.t1min || t1 > c.t1max) continue;
+    const err = Math.abs(87.5 - 100 * (tq - t2) / tq);
+    if (err < bestErr) { const p = Math.floor(t1 / 2); bestErr = err; best = [p, t1 - p, t2, 1, brp]; }
+  }
+  if (!best) throw new Error("Der Adapter unterstützt 500 kbit/s nicht.");
+  return best;
+}
+
+/* ---------- Diagnose: nur Dienst 22 (Wert lesen) ---------- */
+const TX_ID = 0x733, RX_ID = 0x73b;
+class NoAnswer extends Error {}
+
+async function readDid(can, did) {
+  can.queue.length = 0;
+  await can.send([3, 0x22, did >> 8, did & 0xff]);
+  let end = performance.now() + 1500;
+  while (performance.now() < end) {
+    const f = await can.recv(end - performance.now());
+    if (!f) break;
+    let p = null;
+    if (f[0] >> 4 === 0) p = [...f.slice(1, 1 + (f[0] & 15))];
+    else if (f[0] >> 4 === 1) {
+      const total = (f[0] & 15) << 8 | f[1];
+      p = [...f.slice(2)];
+      await can.send([0x30, 0, 0]);
+      let sn = 1;
+      while (p.length < total) {
+        const c = await can.recv(1000);
+        if (!c) throw new Error("Antwort unvollständig");
+        if (c[0] >> 4 !== 2) continue;
+        if ((c[0] & 15) !== (sn++ & 15)) throw new Error("Teil der Antwort verloren");
+        p.push(...c.slice(1));
+      }
+      p.length = total;
+    }
+    if (!p) continue;
+    if (p[0] === 0x7f && p[1] === 0x22) {
+      if (p[2] === 0x78) { end = performance.now() + 5000; continue; }   // „bitte warten“
+      throw new Error("Abgelehnt, Code " + hex([p[2]]));
+    }
+    if (p[0] === 0x62 && p[1] === did >> 8 && p[2] === (did & 0xff)) {
+      const v = p.slice(3), t = String.fromCharCode(...v).replace(/[\0\xff\s]+$/g, "").trim();
+      return /^[\x20-\x7e]+$/.test(t) ? t : "0x " + hex(v);
+    }
+  }
+  throw new NoAnswer("Keine Antwort");
+}
+
+/* ---------- Ablauf ---------- */
+let can = null, busy = false;
+function buttons() {
+  $("connect").disabled = $("connectAny").disabled = busy;
+  $("read").disabled = busy || !can;
+  $("connect").textContent = can ? "Neu verbinden" : "UCAN verbinden";
+  $("connect").className = can ? "plain" : "primary";
+}
+
+async function connect(any) {
+  if (busy) return;
+  busy = true; buttons();
+  try {
+    const dev = await navigator.usb.requestDevice(any ? {filters: []} : {filters: FILTERS});
+    if (can) { await can.close(); can = null; }
+    log("Gerät: " + (dev.productName || "?") + " (" + dev.vendorId.toString(16) + ":" + dev.productId.toString(16) + ")");
+    const c = new Ucan(dev);
+    try { await c.open(); } catch (e) { await c.close(); throw e; }
+    can = c;
+    status("UCAN verbunden. Auto einschalten und „Version lesen“ tippen.", "ok");
+  } catch (e) {
+    if (e.name === "NotFoundError") status("Kein Gerät ausgewählt." + (can ? " Die bisherige Verbindung bleibt." : ""), "warn");
+    else if (e instanceof UserError) status(e.message, "bad");
+    else status("Verbinden fehlgeschlagen: " + e.message + " Eventuell benutzt eine andere App den UCAN. Schließen, UCAN neu einstecken und noch einmal versuchen.", "bad");
+  }
+  busy = false; buttons();
+}
+
+async function readAll() {
+  if (busy || !can) return;
+  busy = true; buttons();
+  $("result").hidden = true;
+  status("Frage das Lademodul ab …");
+  const c = can;
+  try {
+    await c.start();
+    await sleep(150);
+    let version;
+    for (let n = 1; ; n++) {
+      try { version = await readDid(c, 0xf195); break; }
+      catch (e) { if (n >= 3 || !(e instanceof NoAnswer)) throw e; log("Keine Antwort, neuer Versuch"); }
+    }
+    const other = {};
+    for (const [k, did] of [["part", 0xf187], ["hw", 0xf193]]) {
+      try { other[k] = await readDid(c, did); } catch (e) { other[k] = "nicht lesbar"; log(k + ": " + e.message); }
+    }
+    show(version, other.part, other.hw);
+    status("Fertig gelesen.", "ok");
+  } catch (e) {
+    if (e instanceof NoAnswer) {
+      if (c.errBits) status("Der UCAN hat keinen Kontakt zum CAN-Bus. Ist das Auto eingeschaltet? Sind CAN-H (Pin 6) und CAN-L (Pin 14) richtig herum angeschlossen?", "bad");
+      else status("Das Lademodul antwortet nicht. Auto ganz einschalten, Verkabelung prüfen und noch einmal lesen.", "bad");
+      log("Empfangene CAN-Nachrichten: " + c.rxCount + ", Fehlerbits: 0x" + c.errBits.toString(16));
+    } else status("Lesen fehlgeschlagen: " + e.message, "bad");
+  }
+  try { await c.stop(); } catch (e) { log("Stopp: " + e.message); }
+  busy = false; buttons();
+}
+
+function show(version, part, hw) {
+  $("version").textContent = version; $("part").textContent = part; $("hw").textContent = hw;
+  const v = $("verdict"), samePart = part === "91950G7200";
+  if (version === "103" && samePart) {
+    v.className = "status ok"; v.textContent = "Version und Teilenummer passen zum Patch. Endgültig prüft das patch.py beim Patchen.";
+  } else if (version === "103") {
+    v.className = "status warn"; v.textContent = "Die Version passt. Die Teilenummer 91950G7200 ließ sich nicht bestätigen. Vor dem Flashen bei uhi nachfragen.";
+  } else {
+    v.className = "status bad"; v.textContent = "Der Patch passt nicht: Er gilt nur für Version 103 (Stand 16.12.2026). Nicht flashen, sondern bei uhi im Forum nachfragen.";
+  }
+  $("result").hidden = false;
+  log("Version " + version + ", Teilenummer " + part + ", Hardware " + hw);
+  $("result").scrollIntoView({block: "nearest"});
+}
+
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(lines.join("\n")); $("copy").textContent = "Kopiert"; }
+  catch (e) { getSelection().selectAllChildren($("log")); $("copy").textContent = "Text ist markiert, bitte kopieren"; }
+  setTimeout(() => $("copy").textContent = "Protokoll kopieren", 2500);
+};
+
+if (!navigator.usb) {
+  $("connect").disabled = $("connectAny").disabled = true;
+  status(window.isSecureContext
+    ? "Dieser Browser kann nicht auf USB zugreifen. Bitte die Seite in Chrome auf Android öffnen."
+    : "USB geht nur über eine sichere Adresse. Bitte die Seite über https:// öffnen, zum Beispiel mit GitHub Pages.", "bad");
+} else {
+  $("connect").onclick = () => connect(false);
+  $("connectAny").onclick = () => connect(true);
+  $("read").onclick = readAll;
+  navigator.usb.addEventListener("disconnect", e => {
+    if (can && e.device === can.dev) { can.running = false; can = null; buttons(); status("UCAN wurde abgezogen.", "warn"); }
+  });
+}
+</script>
+</body>
+</html>
